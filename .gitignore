@@ -1,0 +1,3 @@
+# Editor and manual backups
+*.bak
+*.bak-*
