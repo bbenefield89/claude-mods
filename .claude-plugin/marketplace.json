@@ -1,8 +1,6 @@
 {
   "name": "claude-mods",
-  "owner": {
-    "name": "Brandon Benefield"
-  },
+  "owner": { "name": "Brandon Benefield" },
   "plugins": [
     {
       "name": "godot-launcher",

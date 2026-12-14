@@ -1,8 +1,14 @@
+// The six workflow steps the checklist tracks, in pane order.
+export type StepName = 'bb-pair' | 'ticket-to-tasks' | 'implement-spec' | 'cr' | 'azure-pr' | 'cab'
+
+// What is kept per ticket: which steps ran, and the one that is blue now.
+export type StepRecord = { ran: { [name in StepName]?: true }; current: StepName | null }
+
 declare module 'claude-code' {
   interface PluginState {
     'ticket-checklist': {
       branch: string | null
-      steps: Shaped<{ ran: Partial<Record<string, boolean>>; current: string | null }>
+      steps: Shaped<StepRecord>
     }
   }
 }

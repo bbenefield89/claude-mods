@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
-import { applyStart, emptyRecord, stepFromSkill, stepFromSubmit, stepStatus, storeUpdate } from '../hooks/steps'
+import { applyStart, asStepName, emptyRecord, stepFromSubmit, stepStatus, storeUpdate } from '../hooks/steps'
+import type { StepRecord } from '../types/index'
 
 test('applyStart marks the step ran and current, keeping earlier runs', async () => {
   const one = applyStart(emptyRecord(), 'bb-pair')
@@ -10,19 +11,21 @@ test('applyStart marks the step ran and current, keeping earlier runs', async ()
 })
 
 test('stepStatus: one blue, ran green, never ran gray', async () => {
-  const rec = { ran: { 'azure-pr': true, cr: true }, current: 'cr' }
+  const rec: StepRecord = { ran: { 'azure-pr': true, cr: true }, current: 'cr' }
   expect(stepStatus(rec, 'cr')).toBe('current')
   expect(stepStatus(rec, 'azure-pr')).toBe('done')
   expect(stepStatus(rec, 'cab')).toBe('todo')
 })
 
-test('stepFromSkill and stepFromSubmit only know the six steps', async () => {
-  expect(stepFromSkill('cr')).toBe('cr')
-  expect(stepFromSkill('tdd')).toBeNull()
+test('asStepName and stepFromSubmit only know the six steps', async () => {
+  expect(asStepName('cr')).toBe('cr')
+  expect(asStepName('tdd')).toBeNull()
   expect(stepFromSubmit({ text: '/cab', command: { name: 'cab', args: '' } })).toBe('cab')
-  expect(stepFromSubmit({ text: '/implement-spec x' })).toBe('implement-spec')
+  expect(stepFromSubmit({ text: '/implement-spec x', origin: { kind: 'composer' } })).toBe('implement-spec')
   expect(stepFromSubmit({ text: 'hello /cr' })).toBeNull()
-  expect(stepFromSubmit({ text: '/crx' })).toBeNull()
+  expect(stepFromSubmit({ text: '/crx', origin: { kind: 'composer' } })).toBeNull()
+  expect(stepFromSubmit({ text: '/cr', origin: { kind: 'peer' } })).toBeNull()
+  expect(stepFromSubmit({ text: '/cr' })).toBeNull()
 })
 
 test('storeUpdate retries on a miss and gives up after too many', async () => {

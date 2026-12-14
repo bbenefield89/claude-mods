@@ -8,7 +8,7 @@ import {
   parseRecord,
   sameRecord,
   startStep,
-  stepFromSkill,
+  asStepName,
   stepFromSubmit,
   stepStatus,
   storeKey,
@@ -30,7 +30,6 @@ const LISTED_REPOS = [
 const PANE_ID = 'ticket-checklist'
 const PANE_TITLE = 'Checklist'
 const NO_TICKET = 'No ticket on this branch'
-const STEPS = STEP_NAMES.map(name => `/${name}`)
 const STATUS_COLOR = { current: 'suggestion', done: 'success', todo: 'inactive' } as const
 
 // How often the branch is re-read, and how long a git call may take.
@@ -55,8 +54,9 @@ async function git($: Engine, root: string, args: string[]): Promise<string | nu
   }
 }
 
-// The branch and remote of the session's checkout. $.vcs exists only on newer
-// engines, so it is called inside a try and git is the fallback.
+// The branch and remote of the session's checkout. $.vcs.detect is tried
+// first; if it throws (the engine has no $.vcs, as CLI 2.1.282 does not), git
+// through process.run gives the branch and remote instead.
 async function readCheckout($: Engine): Promise<Checkout> {
   const root = await $.session.root()
   let branch: string | null = null
@@ -73,32 +73,41 @@ async function readCheckout($: Engine): Promise<Checkout> {
   return { branch, remote }
 }
 
+// Read the checkout and keep the branch atom current. Does not touch the store.
 async function refreshBranch($: Engine): Promise<Checkout> {
   const checkout = await readCheckout($)
   if ((await read($, branchAtom)) !== checkout.branch) {
     await update($, branchAtom, () => checkout.branch)
   }
-  try {
-    await syncSteps($, ticketKey(checkout.branch))
-  } catch {
-    // An unreadable store leaves the pane as it was.
-  }
   return checkout
 }
 
-// Copy the ticket's stored record into the atom, writing only on a change.
-async function syncSteps($: Engine, ticket: string | null): Promise<void> {
-  const stored = ticket ? parseRecord(await $.store.get(storeKey(ticket))) : emptyRecord()
-  if (!sameRecord(await read($, stepsAtom), stored)) await update($, stepsAtom, () => stored)
+// Mirror the stored record of the current branch's ticket into the atom. The
+// store is read inside a queue, one run at a time, so the last run to start
+// always shows the latest stored record, whichever write answered last.
+let syncing: Promise<void> = Promise.resolve()
+
+function syncSteps($: Engine): Promise<void> {
+  syncing = syncing.then(async () => {
+    try {
+      const ticket = ticketKey(await read($, branchAtom))
+      const stored = ticket ? parseRecord(await $.store.get(storeKey(ticket))) : emptyRecord()
+      if (!sameRecord(await read($, stepsAtom), stored)) await update($, stepsAtom, () => stored)
+    } catch {
+      // An unreadable store leaves the pane as it was.
+    }
+  })
+  return syncing
 }
 
-// A step starts for the session's ticket. Never blocks or fails the event.
-async function recordStep($: Engine, name: StepName): Promise<void> {
+// Apply one change (startStep or clickStep) to the session's ticket in the
+// shared store, then show what is stored. Never blocks or fails the caller.
+async function changeStep($: Engine, change: typeof startStep | typeof clickStep, name: StepName): Promise<void> {
   try {
     let ticket = ticketKey(await read($, branchAtom))
     if (!ticket) ticket = ticketKey((await refreshBranch($)).branch)
     if (!ticket) return
-    const record = await startStep(
+    await change(
       {
         get: (key, options) => $.store.get(key, options),
         set: (key, value, options) => $.store.set(key, value, options),
@@ -106,29 +115,9 @@ async function recordStep($: Engine, name: StepName): Promise<void> {
       ticket,
       name,
     )
-    await update($, stepsAtom, () => record)
+    await syncSteps($)
   } catch {
-    // Progress is optional; the prompt or the skill goes on.
-  }
-}
-
-// The user clicks a step to correct it. Runs from the press handler, never the render hook.
-async function clickRecord($: Engine, name: StepName): Promise<void> {
-  try {
-    let ticket = ticketKey(await read($, branchAtom))
-    if (!ticket) ticket = ticketKey((await refreshBranch($)).branch)
-    if (!ticket) return
-    const record = await clickStep(
-      {
-        get: (key, options) => $.store.get(key, options),
-        set: (key, value, options) => $.store.set(key, value, options),
-      },
-      ticket,
-      name,
-    )
-    await update($, stepsAtom, () => record)
-  } catch {
-    // A failed write leaves the pane as it was.
+    // Progress is optional; the prompt, the skill or the click goes on.
   }
 }
 
@@ -141,40 +130,45 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     try {
       const checkout = await refreshBranch($)
-      // First, so a later failure cannot hide it.
+      // Open the pane first, before the store is read, so slower startup work cannot hide it.
       if (isListed(checkout.remote) && ticketKey(checkout.branch)) {
         await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
       }
     } catch {
       // The pane is optional; never block the session.
     }
+    await syncSteps($)
     try {
       await $.command.register({ name: 'checklist', description: 'Show the ticket checklist pane' })
     } catch {
       // A clash with another command only loses /checklist.
     }
     $.clock.every(BRANCH_POLL_MS, () => {
-      void refreshBranch($).catch(() => {})
+      void refreshBranch($)
+        .then(() => syncSteps($))
+        .catch(() => {})
     })
     return next(e)
   })
 
   on('command.run', { command: 'checklist' }, async $ => {
     const { branch } = await refreshBranch($)
-    await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    const opened = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    await syncSteps($)
+    if (!opened.isPlaced) return { text: `Checklist: ${opened.reason}` }
     return { text: ticketKey(branch) ? 'Checklist opened.' : NO_TICKET }
   })
 
   on('prompt.submit', async ($, e, next) => {
     const name = e.isMeta ? null : stepFromSubmit(e)
-    if (name) await recordStep($, name)
+    if (name) await changeStep($, startStep, name)
     return next(e)
   })
 
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
-    const name = e.agentId === undefined ? stepFromSkill(e.skill) : null
+    const name = e.agentId === undefined ? asStepName(e.skill) : null
     const ran = await next(e)
-    if (name && !('deny' in ran) && ran.isError !== true) await recordStep($, name)
+    if (name && !('deny' in ran) && ran.isError !== true) await changeStep($, startStep, name)
     return ran
   })
 
@@ -192,9 +186,9 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text bold>{key}</Text>
-        {STEP_NAMES.map((name, i) => (
-          <Button key={`step-${name}`} plain onPress={() => clickRecord($, name)}>
-            <Text color={STATUS_COLOR[stepStatus(record, name)]}>{`● ${STEPS[i]}`}</Text>
+        {STEP_NAMES.map(name => (
+          <Button key={`step-${name}`} plain onPress={() => changeStep($, clickStep, name)}>
+            <Text color={STATUS_COLOR[stepStatus(record, name)]}>{`● /${name}`}</Text>
           </Button>
         ))}
       </Box>

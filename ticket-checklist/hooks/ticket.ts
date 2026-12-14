@@ -1,4 +1,4 @@
-// Pure helpers: no engine calls, so tasks 2 and 3 can reuse them.
+// Pure helpers: no engine calls.
 
 const TICKET_PATTERN = /[A-Z][A-Z0-9]+-\d+/i
 
