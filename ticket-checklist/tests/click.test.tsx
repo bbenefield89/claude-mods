@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
-import { BLUE, GREEN, NAMES, PANE, colors, colorsOf, engine, row, shared, start, storeHooks, typed } from './helpers'
+import { BLUE, GREEN, NAMES, BAND, colors, colorsOf, engine, row, shared, start, storeHooks, typed } from './helpers'
 
 test('every step is a Button with its own stable key', async ($, on) => {
   engine(on, { branch: 'FACS-301' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const buttons = await ui.findAll({ type: 'Button' })
   expect(buttons.map((b: { key?: string }) => b.key)).toEqual(NAMES.map(n => `step-${n}`))
   await ui.unmount()
@@ -14,7 +14,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
   test(`click gray: the step turns green (${surface})`, async ($, on) => {
     engine(on, { branch: 'FACS-302' })
     await start($)
-    const ui = await $.ui.mount({ ...PANE, surface })
+    const ui = await $.ui.mount({ ...BAND, surface })
     await ui.press({ key: 'step-cab' })
     expect(await colorsOf(ui)).toEqual(row({ cab: GREEN }))
     expect(shared.get('ticket:FACS-302')?.value).toEqual({ ran: { cab: true }, current: null })
@@ -27,7 +27,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($)
     await typed($, 'bb-pair')
     await typed($, 'cr')
-    const ui = await $.ui.mount({ ...PANE, surface })
+    const ui = await $.ui.mount({ ...BAND, surface })
     expect(await colorsOf(ui)).toEqual(row({ 'bb-pair': GREEN, cr: BLUE }))
     await ui.press({ key: 'step-bb-pair' })
     expect(await colorsOf(ui)).toEqual(row({ cr: BLUE }))
@@ -41,7 +41,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await start($)
     await typed($, 'bb-pair')
     await typed($, 'cr')
-    const ui = await $.ui.mount({ ...PANE, surface })
+    const ui = await $.ui.mount({ ...BAND, surface })
     await ui.press({ key: 'step-cr' })
     expect(await colorsOf(ui)).toEqual(row({ 'bb-pair': GREEN, cr: GREEN }))
     expect(shared.get('ticket:FACS-304')?.value).toEqual({ ran: { 'bb-pair': true, cr: true }, current: null })
@@ -53,7 +53,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('no click ever makes a step blue', async ($, on) => {
   engine(on, { branch: 'FACS-305' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   for (let round = 0; round < 3; round++) {
     for (const name of NAMES) {
       await ui.press({ key: `step-${name}` })
@@ -67,7 +67,7 @@ test('click gray while another step is blue: only the clicked step changes', asy
   engine(on, { branch: 'FACS-306' })
   await start($)
   await typed($, 'cr')
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.press({ key: 'step-cab' })
   expect(await colorsOf(ui)).toEqual(row({ cr: BLUE, cab: GREEN }))
   await ui.unmount()
@@ -77,7 +77,7 @@ test('session A clicks on ticket FACS-307', async ($, on) => {
   engine(on, { branch: 'FACS-307' })
   await start($)
   await typed($, 'bb-pair')
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.press({ key: 'step-bb-pair' })
   await ui.press({ key: 'step-cab' })
   await ui.unmount()
@@ -92,17 +92,17 @@ test('a new session on the same ticket shows the clicked state', async ($, on) =
 test('two fast clicks both take effect', async ($, on) => {
   engine(on, { branch: 'FACS-308' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await Promise.all([ui.press({ key: 'step-cab' }), ui.press({ key: 'step-cr' })])
   expect(await colorsOf(ui)).toEqual(row({ cr: GREEN, cab: GREEN }))
   expect(shared.get('ticket:FACS-308')?.value).toEqual({ ran: { cr: true, cab: true }, current: null })
   await ui.unmount()
 })
 
-test('two overlapping writes leave the pane showing the latest stored record', async ($, on) => {
+test('two overlapping writes leave the band showing the latest stored record', async ($, on) => {
   engine(on, { branch: 'FACS-310' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   // The first write is stored at once, but its answer comes back only after the second write has finished.
   let release: () => void = () => {}
   const gate = new Promise<void>(resolve => (release = resolve))
@@ -125,7 +125,7 @@ test('two overlapping writes leave the pane showing the latest stored record', a
 test('a click that loses the write race to another session is retried, not lost', async ($, on) => {
   engine(on, { branch: 'FACS-309' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   storeHooks.raceOnce = () => {
     shared.set('ticket:FACS-309', { value: { ran: { 'bb-pair': true }, current: 'bb-pair' }, version: 40 })
   }
@@ -138,7 +138,7 @@ test('a click that loses the write race to another session is retried, not lost'
 test('with no ticket on the branch there are no step buttons', async ($, on) => {
   engine(on, { branch: 'main' })
   await start($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
   await ui.unmount()
 })

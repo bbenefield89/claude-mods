@@ -3,12 +3,22 @@ import { mock } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { STEP_NAMES } from '../hooks/steps'
 
-export const PANE = {
+export const BAND = {
   plugin: 'ticket-checklist',
-  component: 'Pane',
-  requestId: 'ticket-checklist',
-  props: { title: 'Checklist', isFocused: false, bodyColumns: 31, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 6,
+    bodyColumns: 80,
+    scroll: { offset: 0, bodyRows: 6 },
+    view: {},
+  },
 } as const
+// A band of this many columns, other props as BAND's.
+export const bandOf = (bodyColumns: number) => ({ ...BAND, props: { ...BAND.props, bodyColumns } })
+export const LABELS = ['pair', 'tasks', 'impl', 'cr', 'pr', 'cab']
 
 export const FSI = 'https://dev.azure.com/corro/Fsi/_git/Fsi.Implementation.UI'
 export const NAMES = STEP_NAMES
@@ -34,8 +44,6 @@ export type Setup = {
   detect?: 'vcs' | 'git'
   registerFails?: boolean
   toolResult?: object
-  // Set to make $.ui.open answer "not placed" with this reason.
-  unplacedReason?: string
 }
 
 export function engine(on: On, setup: Setup) {
@@ -43,18 +51,11 @@ export function engine(on: On, setup: Setup) {
     ...setup,
     remote: setup.remote === undefined ? FSI : setup.remote,
     clock: mock.clock(on),
-    opened: [] as unknown[],
     gitCalls: [] as string[][],
     timeouts: [] as (number | undefined)[],
-    log: [] as string[],
   }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work/Fsi' }))
-  on('ui.open', (_, e) => {
-    state.log.push('ui.open')
-    state.opened.push(e)
-    return { value: state.unplacedReason ? { isPlaced: false, reason: state.unplacedReason } : { isPlaced: true } } as never
-  })
   on('command.register', () => {
     if (state.registerFails) throw new Error('name clash')
     return { value: { command: 'checklist' } }
@@ -82,7 +83,6 @@ export function engine(on: On, setup: Setup) {
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('tool.call', () => (setup.toolResult ?? { result: {} }) as never)
   on('store.get', (_, e) => {
-    state.log.push('store.get')
     const held = shared.get(e.key) ?? { value: undefined, version: 0 }
     return (e.isVersioned ? { value: held.value, version: held.version } : { value: held.value }) as never
   })
@@ -111,23 +111,25 @@ export const typed = ($: any, name: string, args = '') =>
 
 export const skill = ($: any, name: string, extra: object = {}) => $.tool.call({ tool: 'Skill', skill: name, ...extra })
 
-// Colors of the six step rows, in order, from a mounted pane.
+// Colors of the six step dots, in order, from a mounted band.
 export async function colorsOf(ui: any): Promise<(string | undefined)[]> {
   const texts = await ui.findAll({ type: 'Text' })
-  return texts.slice(1).map((t: { props: { color?: string } }) => t.props.color)
+  return texts.filter((t: { text: string }) => t.text.startsWith('●')).map((t: { props: { color?: string } }) => t.props.color)
 }
 
-// The pane's texts and colors, mounted fresh.
-export async function drawn($: any, surface: 'terminal' | 'desktop' = 'desktop') {
-  const ui = await $.ui.mount({ ...PANE, surface })
-  const found = await ui.findAll({ type: 'Text' })
+// The band's non-blank texts, and the colors of the dots, mounted fresh.
+export async function drawn($: any, surface: 'terminal' | 'desktop' = 'desktop', band: object = BAND) {
+  const ui = await $.ui.mount({ ...band, surface })
+  const found = (await ui.findAll({ type: 'Text' })).filter((t: { text: string }) => t.text.trim() !== '')
   await ui.unmount()
   return {
     texts: found.map((t: { text: string }) => t.text),
-    colors: found.map((t: { props: { color?: string } }) => t.props.color),
+    colors: found.filter((t: { text: string }) => t.text.startsWith('●')).map((t: { props: { color?: string } }) => t.props.color),
   }
 }
 
 export async function colors($: any, surface: 'terminal' | 'desktop' = 'desktop') {
-  return (await drawn($, surface)).colors.slice(1)
+  return (await drawn($, surface)).colors
 }
+
+export const checklist = ($: any) => $.command.run({ command: 'checklist', args: '', origin: { kind: 'composer' } } as never)

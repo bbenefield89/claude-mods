@@ -1,7 +1,7 @@
 {
   "name": "ticket-checklist",
   "version": "0.1.0",
-  "description": "A pane beside the chat that shows the workflow checklist for the ticket on the current branch",
+  "description": "A row above the prompt that shows the workflow checklist for the ticket on the current branch",
   "author": { "name": "Brandon Benefield" },
   "types": "./types/index.d.ts"
 }

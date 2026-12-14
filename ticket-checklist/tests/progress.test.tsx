@@ -140,7 +140,7 @@ test('two writers at once: a write that lost the race is retried and merged, not
   expect(await colors($)).toEqual(row({ 'bb-pair': GREEN, 'ticket-to-tasks': GREEN, cr: BLUE }))
 })
 
-test('progress written by another session shows up in this pane on the next poll', async ($, on) => {
+test('progress written by another session shows up in this band on the next poll', async ($, on) => {
   const { clock } = engine(on, { branch: 'FACS-113' })
   await start($)
   shared.set('ticket:FACS-113', { value: { ran: { 'bb-pair': true }, current: 'bb-pair' }, version: 1 })

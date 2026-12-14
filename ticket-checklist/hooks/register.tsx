@@ -15,7 +15,7 @@ import {
 } from './steps'
 import type { StepName, StepRecord } from './steps'
 
-// Repositories where the pane opens by itself. Matched against the last
+// Repositories where the band row shows by itself. Matched against the last
 // segment of the remote URL, never the folder name (a second clone lives in
 // a folder such as Fsi.Implementation.UI-FACS-614).
 const LISTED_REPOS = [
@@ -27,8 +27,21 @@ const LISTED_REPOS = [
   'Fsi.FhirDataAnonymizer',
 ]
 
-const PANE_ID = 'ticket-checklist'
-const PANE_TITLE = 'Checklist'
+// Short button labels, in step order.
+const SHORT_LABEL = {
+  'bb-pair': 'pair',
+  'ticket-to-tasks': 'tasks',
+  'implement-spec': 'impl',
+  cr: 'cr',
+  'azure-pr': 'pr',
+  cab: 'cab',
+} as const satisfies Record<StepName, string>
+const SEPARATOR = '  '
+
+// Width of the full row for a ticket key: the key, then for each step two
+// spaces, the dot, a space and the label. Without room for that, dots only.
+const fullWidth = (key: string): number =>
+  key.length + STEP_NAMES.reduce((sum, name) => sum + SEPARATOR.length + 2 + SHORT_LABEL[name].length, 0)
 const NO_TICKET = 'No ticket on this branch'
 const STATUS_COLOR = { current: 'suggestion', done: 'success', todo: 'inactive' } as const
 
@@ -39,7 +52,11 @@ const GIT_TIMEOUT_MS = 5000
 type Engine = EngineInterface
 
 const branchAtom = atom({ plugin: 'ticket-checklist', key: 'branch' } as const, null as string | null)
-// The pane's copy of the ticket's stored record. The store is the truth.
+// Whether the checkout's remote is a listed repository, and whether the person
+// typed /checklist in this session (which shows the row in any repository).
+const listedAtom = atom({ plugin: 'ticket-checklist', key: 'listed' } as const, false)
+const shownAtom = atom({ plugin: 'ticket-checklist', key: 'shown' } as const, false)
+// The band's copy of the ticket's stored record. The store is the truth.
 const stepsAtom = atom({ plugin: 'ticket-checklist', key: 'steps' } as const, emptyRecord() as StepRecord, { shape: 'steps-1' })
 
 type Checkout = { branch: string | null; remote: string | null }
@@ -79,6 +96,8 @@ async function refreshBranch($: Engine): Promise<Checkout> {
   if ((await read($, branchAtom)) !== checkout.branch) {
     await update($, branchAtom, () => checkout.branch)
   }
+  const listed = isListed(checkout.remote)
+  if ((await read($, listedAtom)) !== listed) await update($, listedAtom, () => listed)
   return checkout
 }
 
@@ -94,7 +113,7 @@ function syncSteps($: Engine): Promise<void> {
       const stored = ticket ? parseRecord(await $.store.get(storeKey(ticket))) : emptyRecord()
       if (!sameRecord(await read($, stepsAtom), stored)) await update($, stepsAtom, () => stored)
     } catch {
-      // An unreadable store leaves the pane as it was.
+      // An unreadable store leaves the band as it was.
     }
   })
   return syncing
@@ -129,17 +148,13 @@ function isListed(remote: string | null): boolean {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     try {
-      const checkout = await refreshBranch($)
-      // Open the pane first, before the store is read, so slower startup work cannot hide it.
-      if (isListed(checkout.remote) && ticketKey(checkout.branch)) {
-        await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
-      }
+      await refreshBranch($)
     } catch {
-      // The pane is optional; never block the session.
+      // The band is optional; never block the session.
     }
     await syncSteps($)
     try {
-      await $.command.register({ name: 'checklist', description: 'Show the ticket checklist pane' })
+      await $.command.register({ name: 'checklist', description: 'Show the ticket checklist above the prompt' })
     } catch {
       // A clash with another command only loses /checklist.
     }
@@ -153,10 +168,9 @@ export const register: Register = on => {
 
   on('command.run', { command: 'checklist' }, async $ => {
     const { branch } = await refreshBranch($)
-    const opened = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    await update($, shownAtom, () => true)
     await syncSteps($)
-    if (!opened.isPlaced) return { text: `Checklist: ${opened.reason}` }
-    return { text: ticketKey(branch) ? 'Checklist opened.' : NO_TICKET }
+    return { text: ticketKey(branch) ? 'Checklist shown above the prompt.' : NO_TICKET }
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -172,25 +186,30 @@ export const register: Register = on => {
     return ran
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE_ID }, async ($, e) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.plugin !== 'ticket-checklist' || e.props.hasSurvey) return next(e)
     const key = ticketKey(await read($, branchAtom))
-    const record = await read($, stepsAtom)
+    const isShown = (await read($, shownAtom)) || ((await read($, listedAtom)) && key !== null)
+    if (!isShown) return next(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     if (!key) {
       return (
-        <Box flexDirection="column">
+        <Box>
           <Text dimColor>{NO_TICKET}</Text>
         </Box>
       )
     }
+    const record = await read($, stepsAtom)
+    const isDotsOnly = e.props.bodyColumns < fullWidth(key)
     return (
-      <Box flexDirection="column">
+      <Box>
         <Text bold>{key}</Text>
-        {STEP_NAMES.map(name => (
+        {STEP_NAMES.flatMap(name => [
+          <Text>{SEPARATOR}</Text>,
           <Button key={`step-${name}`} plain onPress={() => changeStep($, clickStep, name)}>
-            <Text color={STATUS_COLOR[stepStatus(record, name)]}>{`● /${name}`}</Text>
-          </Button>
-        ))}
+            <Text color={STATUS_COLOR[stepStatus(record, name)]}>{isDotsOnly ? '●' : `● ${SHORT_LABEL[name]}`}</Text>
+          </Button>,
+        ])}
       </Box>
     )
   })
