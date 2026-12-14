@@ -1,11 +1,18 @@
 {
   "name": "claude-mods",
-  "owner": { "name": "Brandon Benefield" },
+  "owner": {
+    "name": "Brandon Benefield"
+  },
   "plugins": [
     {
       "name": "godot-launcher",
       "source": "./godot-launcher",
       "description": "Open the session's Godot project in the Godot editor, or run it in a window, the Galaxy S26 Ultra Android emulator or a connected Android phone, from /godot or buttons above the prompt"
+    },
+    {
+      "name": "ticket-checklist",
+      "source": "./ticket-checklist",
+      "description": "A pane beside the chat that shows the workflow checklist for the ticket on the current branch"
     }
   ]
 }
