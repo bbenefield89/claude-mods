@@ -3,6 +3,7 @@ import { atom, read, update } from 'claude-code'
 import { remoteName, ticketKey } from './ticket'
 import {
   STEP_NAMES,
+  clickStep,
   emptyRecord,
   parseRecord,
   sameRecord,
@@ -111,6 +112,26 @@ async function recordStep($: Engine, name: StepName): Promise<void> {
   }
 }
 
+// The user clicks a step to correct it. Runs from the press handler, never the render hook.
+async function clickRecord($: Engine, name: StepName): Promise<void> {
+  try {
+    let ticket = ticketKey(await read($, branchAtom))
+    if (!ticket) ticket = ticketKey((await refreshBranch($)).branch)
+    if (!ticket) return
+    const record = await clickStep(
+      {
+        get: (key, options) => $.store.get(key, options),
+        set: (key, value, options) => $.store.set(key, value, options),
+      },
+      ticket,
+      name,
+    )
+    await update($, stepsAtom, () => record)
+  } catch {
+    // A failed write leaves the pane as it was.
+  }
+}
+
 function isListed(remote: string | null): boolean {
   const name = remoteName(remote)
   return name !== null && LISTED_REPOS.includes(name)
@@ -158,7 +179,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE_ID }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
     const key = ticketKey(await read($, branchAtom))
     const record = await read($, stepsAtom)
     if (!key) {
@@ -172,7 +193,9 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Text bold>{key}</Text>
         {STEP_NAMES.map((name, i) => (
-          <Text key={name} color={STATUS_COLOR[stepStatus(record, name)]}>{`● ${STEPS[i]}`}</Text>
+          <Button key={`step-${name}`} plain onPress={() => clickRecord($, name)}>
+            <Text color={STATUS_COLOR[stepStatus(record, name)]}>{`● ${STEPS[i]}`}</Text>
+          </Button>
         ))}
       </Box>
     )

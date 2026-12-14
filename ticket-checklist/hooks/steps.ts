@@ -30,6 +30,18 @@ export function applyStart(record: StepRecord, name: StepName): StepRecord {
   return { ran: { ...record.ran, [name]: true }, current: name }
 }
 
+// A click corrects a step: gray -> green, green -> gray, blue -> green. A click
+// never makes a step blue, and it leaves the blue step alone unless it is the
+// one clicked (then no step is blue).
+export function applyClick(record: StepRecord, name: StepName): StepRecord {
+  if (stepStatus(record, name) === 'done') {
+    const ran = { ...record.ran }
+    delete ran[name]
+    return { ran, current: record.current }
+  }
+  return { ran: { ...record.ran, [name]: true }, current: record.current === name ? null : record.current }
+}
+
 export function stepStatus(record: StepRecord, name: StepName): StepStatus {
   if (record.current === name) return 'current'
   return record.ran[name] ? 'done' : 'todo'
@@ -73,4 +85,9 @@ export async function storeUpdate<T>(store: VersionedStore, key: string, change:
 // Start a step for a ticket in the shared store; resolves the stored record.
 export function startStep(store: VersionedStore, ticket: string, name: StepName): Promise<StepRecord> {
   return storeUpdate<StepRecord>(store, storeKey(ticket), current => applyStart(parseRecord(current), name))
+}
+
+// Click a step for a ticket in the shared store; resolves the stored record.
+export function clickStep(store: VersionedStore, ticket: string, name: StepName): Promise<StepRecord> {
+  return storeUpdate<StepRecord>(store, storeKey(ticket), current => applyClick(parseRecord(current), name))
 }
