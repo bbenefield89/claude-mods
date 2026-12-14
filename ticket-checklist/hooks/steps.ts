@@ -5,7 +5,7 @@ export const STEP_NAMES = ['bb-pair', 'ticket-to-tasks', 'implement-spec', 'cr',
 export type StepName = (typeof STEP_NAMES)[number]
 
 // What is kept per ticket: which steps ran, and the one that is blue now.
-export type StepRecord = { ran: Partial<Record<StepName, true>>; current: StepName | null }
+export type StepRecord = { ran: Partial<Record<string, boolean>>; current: string | null }
 export type StepStatus = 'current' | 'done' | 'todo'
 
 export const emptyRecord = (): StepRecord => ({ ran: {}, current: null })
@@ -18,7 +18,7 @@ export function asStepName(name: unknown): StepName | null {
 export function parseRecord(value: unknown): StepRecord {
   if (typeof value !== 'object' || value === null) return emptyRecord()
   const raw = value as { ran?: unknown; current?: unknown }
-  const ran: StepRecord['ran'] = {}
+  const ran: Record<string, true> = {}
   if (typeof raw.ran === 'object' && raw.ran !== null) {
     for (const name of STEP_NAMES) if ((raw.ran as Record<string, unknown>)[name] === true) ran[name] = true
   }
@@ -44,7 +44,7 @@ export function stepFromSkill(skill: unknown): StepName | null {
 // The step a submitted prompt starts. Prefer the engine's e.command; without
 // it, a leading /name in the text. Text that is not a typed command (for
 // example "please run /cr") is not a step.
-export function stepFromSubmit(e: { text?: string; command?: { name: string } | null }): StepName | null {
+export function stepFromSubmit(e: { text?: string; command?: { name: string; args?: string } | null }): StepName | null {
   if (e.command) return asStepName(e.command.name)
   const found = e.text?.match(/^\s*\/([A-Za-z0-9_:-]+)(?:\s|$)/)
   return found ? asStepName(found[1]) : null
