@@ -67,7 +67,7 @@ test('every step is a Button with its own stable key', async ($, on) => {
   await start($)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const buttons = await ui.findAll({ type: 'Button' })
-  expect(buttons.map((b: { key: string }) => b.key)).toEqual(NAMES.map(n => `step-${n}`))
+  expect(buttons.map((b: { key?: string }) => b.key)).toEqual(NAMES.map(n => `step-${n}`))
   await ui.unmount()
 })
 
