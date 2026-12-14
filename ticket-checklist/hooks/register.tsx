@@ -1,6 +1,18 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import { remoteName, ticketKey } from './ticket'
+import {
+  STEP_NAMES,
+  emptyRecord,
+  parseRecord,
+  sameRecord,
+  startStep,
+  stepFromSkill,
+  stepFromSubmit,
+  stepStatus,
+  storeKey,
+} from './steps'
+import type { StepName, StepRecord } from './steps'
 
 // Repositories where the pane opens by itself. Matched against the last
 // segment of the remote URL, never the folder name (a second clone lives in
@@ -17,7 +29,8 @@ const LISTED_REPOS = [
 const PANE_ID = 'ticket-checklist'
 const PANE_TITLE = 'Checklist'
 const NO_TICKET = 'No ticket on this branch'
-const STEPS = ['/bb-pair', '/ticket-to-tasks', '/implement-spec', '/cr', '/azure-pr', '/cab']
+const STEPS = STEP_NAMES.map(name => `/${name}`)
+const STATUS_COLOR = { current: 'suggestion', done: 'success', todo: 'inactive' } as const
 
 // How often the branch is re-read, and how long a git call may take.
 const BRANCH_POLL_MS = 5000
@@ -26,6 +39,8 @@ const GIT_TIMEOUT_MS = 5000
 type Engine = EngineInterface
 
 const branchAtom = atom({ plugin: 'ticket-checklist', key: 'branch' } as const, null as string | null)
+// The pane's copy of the ticket's stored record. The store is the truth.
+const stepsAtom = atom({ plugin: 'ticket-checklist', key: 'steps' } as const, emptyRecord() as StepRecord, { shape: 'steps-1' })
 
 type Checkout = { branch: string | null; remote: string | null }
 
@@ -62,7 +77,38 @@ async function refreshBranch($: Engine): Promise<Checkout> {
   if ((await read($, branchAtom)) !== checkout.branch) {
     await update($, branchAtom, () => checkout.branch)
   }
+  try {
+    await syncSteps($, ticketKey(checkout.branch))
+  } catch {
+    // An unreadable store leaves the pane as it was.
+  }
   return checkout
+}
+
+// Copy the ticket's stored record into the atom, writing only on a change.
+async function syncSteps($: Engine, ticket: string | null): Promise<void> {
+  const stored = ticket ? parseRecord(await $.store.get(storeKey(ticket))) : emptyRecord()
+  if (!sameRecord(await read($, stepsAtom), stored)) await update($, stepsAtom, () => stored)
+}
+
+// A step starts for the session's ticket. Never blocks or fails the event.
+async function recordStep($: Engine, name: StepName): Promise<void> {
+  try {
+    let ticket = ticketKey(await read($, branchAtom))
+    if (!ticket) ticket = ticketKey((await refreshBranch($)).branch)
+    if (!ticket) return
+    const record = await startStep(
+      {
+        get: (key, options) => $.store.get(key, options),
+        set: (key, value, options) => $.store.set(key, value, options),
+      },
+      ticket,
+      name,
+    )
+    await update($, stepsAtom, () => record)
+  } catch {
+    // Progress is optional; the prompt or the skill goes on.
+  }
 }
 
 function isListed(remote: string | null): boolean {
@@ -98,9 +144,23 @@ export const register: Register = on => {
     return { text: ticketKey(branch) ? 'Checklist opened.' : NO_TICKET }
   })
 
+  on('prompt.submit', async ($, e, next) => {
+    const name = e.isMeta ? null : stepFromSubmit(e)
+    if (name) await recordStep($, name)
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
+    const name = e.agentId === undefined ? stepFromSkill(e.skill) : null
+    const ran = await next(e)
+    if (name && !('deny' in ran) && ran.isError !== true) await recordStep($, name)
+    return ran
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE_ID }, async ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
     const key = ticketKey(await read($, branchAtom))
+    const record = await read($, stepsAtom)
     if (!key) {
       return (
         <Box flexDirection="column">
@@ -111,8 +171,8 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text bold>{key}</Text>
-        {STEPS.map(name => (
-          <Text key={name} color="inactive">{`● ${name}`}</Text>
+        {STEP_NAMES.map((name, i) => (
+          <Text key={name} color={STATUS_COLOR[stepStatus(record, name)]}>{`● ${STEPS[i]}`}</Text>
         ))}
       </Box>
     )
